@@ -233,10 +233,6 @@ fun NeonGlassApp(
             SettingsRootScreen(
                 settings = settings,
                 allFolderNames = folders.map { it.name },
-                allFolderNames = folders.map { it.name },
-                onForceRescan = {
-                    if (hasPermission) scope.launch { folders = scanDeviceVideos(context) }
-                },
                 onUpdateSettings = { updateSettings(it) },
                 onForceRescan = {
                     if (hasPermission) {
