@@ -360,8 +360,7 @@ class PlayerPreferences(context: Context) {
         if (clean.isEmpty()) return
         val existing = getRecentStreams().filterNot { it == clean }.take(7)
         val updated = listOf(clean) + existing
-        prefs.edit().putString("recent_streams_v5", updated.joinToString("
-")).apply()
+        prefs.edit().putString("recent_streams_v5", updated.joinToString("\n")).apply()
     }
 
     fun getRecentStreams(): List<String> {
