@@ -1,0 +1,115 @@
+name: Build UniPlayer Universal APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install NDK & CMake and accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "cmake;3.22.1" "ndk;27.2.12479018"
+          fi
+
+      - name: Stage flat app/ directory into standard Android src/main layout
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/java/com/neonglass/player                    app/src/main/cpp                    app/src/main/assets/shaders                    app/src/main/assets/scripts                    app/src/main/assets/fonts                    app/src/main/res/raw                    app/src/main/res/drawable                    app/src/main/res/values                    app/src/main/res/mipmap-anydpi-v26                    app/src/main/res/mipmap-mdpi                    app/src/main/res/mipmap-hdpi                    app/src/main/res/mipmap-xhdpi                    app/src/main/res/mipmap-xxhdpi                    app/src/main/res/mipmap-xxxhdpi
+
+          cp -f app/*.kt app/src/main/java/com/neonglass/player/
+          cp -f app/*.java app/src/main/java/com/neonglass/player/
+          cp -f app/CMakeLists.txt app/*.c app/*.cpp app/src/main/cpp/
+          cp -f app/AndroidManifest.xml app/src/main/AndroidManifest.xml
+          cp -f app/mpv.conf app/src/main/assets/mpv.conf
+          cp -f app/*.glsl app/src/main/assets/shaders/
+          cp -f app/*.lua app/src/main/assets/scripts/
+          cp -f app/intro_sound.wav app/src/main/res/raw/intro_sound.wav
+          cp -f app/colors.xml app/src/main/res/values/colors.xml
+          cp -f app/ic_launcher.xml app/ic_launcher_round.xml app/src/main/res/mipmap-anydpi-v26/
+          cp -f app/uniplayer_logo.png app/ic_launcher_foreground.png app/src/main/res/drawable/
+
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp -f "app/ic_launcher_${d}.png" "app/src/main/res/mipmap-${d}/ic_launcher.png"
+            cp -f "app/ic_launcher_${d}.png" "app/src/main/res/mipmap-${d}/ic_launcher_round.png"
+          done
+
+          python3 app/uni_config_validator.py
+
+      - name: Bundle Regular and Bold subtitle fonts for libass
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends             fontconfig fonts-noto-core fonts-dejavu-core fonts-liberation2
+          sudo apt-get install -y --no-install-recommends fonts-roboto-unhinted ||             sudo apt-get install -y --no-install-recommends fonts-roboto || true
+
+          FONTS_DIR="app/src/main/assets/fonts"
+          mkdir -p "$FONTS_DIR"
+
+          copy_font() {
+            local pattern="$1"
+            local fallback_pattern="$2"
+            local dest="$3"
+            local src
+            src="$(find /usr/share/fonts -type f -iname "$pattern" | head -n 1 || true)"
+            if [ -z "$src" ] && [ -n "$fallback_pattern" ]; then
+              src="$(find /usr/share/fonts -type f -iname "$fallback_pattern" | head -n 1 || true)"
+            fi
+            if [ -n "$src" ] && [ -s "$src" ]; then
+              cp -f "$src" "$FONTS_DIR/$dest"
+              echo "Copied $src -> $FONTS_DIR/$dest"
+            else
+              echo "WARNING: Font not found for $pattern ($fallback_pattern)"
+            fi
+          }
+
+          copy_font "NotoSans-Regular.ttf"        "*NotoSans-Regular*.ttf"          "NotoSans-Regular.ttf"
+          copy_font "NotoSans-Bold.ttf"           "*NotoSans-Bold*.ttf"             "NotoSans-Bold.ttf"
+          copy_font "NotoSansTamil-Regular.ttf"   "*NotoSansTamil*Regular*.ttf"     "NotoSansTamil-Regular.ttf"
+          copy_font "NotoSansTamil-Bold.ttf"      "*NotoSansTamil*Bold*.ttf"        "NotoSansTamil-Bold.ttf"
+          copy_font "Roboto-Regular.ttf"          "*Roboto*Regular*.ttf"            "Roboto-Regular.ttf"
+          copy_font "Roboto-Bold.ttf"             "*Roboto*Bold*.ttf"               "Roboto-Bold.ttf"
+          copy_font "DejaVuSans.ttf"              "*DejaVuSans.ttf"                 "DejaVuSans.ttf"
+          copy_font "DejaVuSans-Bold.ttf"         "*DejaVuSans*Bold*.ttf"           "DejaVuSans-Bold.ttf"
+          copy_font "LiberationSerif-Regular.ttf" "*LiberationSerif-Regular*.ttf"   "LiberationSerif-Regular.ttf"
+          copy_font "LiberationSerif-Bold.ttf"    "*LiberationSerif-Bold*.ttf"      "LiberationSerif-Bold.ttf"
+          copy_font "LiberationMono-Regular.ttf"  "*LiberationMono-Regular*.ttf"    "LiberationMono-Regular.ttf"
+          copy_font "LiberationMono-Bold.ttf"     "*LiberationMono-Bold*.ttf"       "LiberationMono-Bold.ttf"
+
+          if [ -s "$FONTS_DIR/NotoSans-Bold.ttf" ]; then
+            cp -f "$FONTS_DIR/NotoSans-Bold.ttf" "app/src/main/assets/subfont.ttf"
+          elif [ -s "$FONTS_DIR/DejaVuSans-Bold.ttf" ]; then
+            cp -f "$FONTS_DIR/DejaVuSans-Bold.ttf" "app/src/main/assets/subfont.ttf"
+          else
+            echo "ERROR: No bold fallback font was copied."
+            exit 1
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Build Universal & Multi-ABI Debug APKs
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload UniPlayer Universal APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniPlayer-Universal-APKs
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
